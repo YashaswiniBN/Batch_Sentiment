@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Batch Sentiment Analyzer</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #f5f4f0;
+      color: #1a1a19;
+      min-height: 100vh;
+      padding: 2rem 1.5rem;
+    }
+
+    .app { max-width: 900px; margin: 0 auto; }
+
+    h1 { font-size: 22px; font-weight: 500; margin-bottom: 4px; }
+    .subtitle { font-size: 14px; color: #666; margin-bottom: 2rem; }
+
+    /* Top bar */
+    .top-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 1.5rem; }
+
+    .btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 8px 16px; border-radius: 8px; font-size: 14px;
+      font-weight: 500; cursor: pointer; border: 1px solid #ccc;
+      background: #fff; color: #1a1a19; transition: background 0.12s;
+    }
+    .btn:hover { background: #eeecea; }
+    .btn:active { transform: scale(0.98); }
+    .btn.primary { background: #378add; color: #fff; border-color: transparent; }
+    .btn.primary:hover { background: #185fa5; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
+
+    .concurrency-wrap {
+      display: flex; align-items: center; gap: 8px;
+      font-size: 13px; color: #555;
+    }
+    input[type=range] { width: 100px; accent-color: #378add; }
+    #concVal { font-weight: 600; min-width: 16px; }
+
+    .status-msg { font-size: 13px; color: #666; margin-left: auto; }
+
+    /* Metrics */
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 12px; margin-bottom: 1.5rem;
+    }
+    .metric {
+      background: #eeecea; border-radius: 8px; padding: 1rem;
+    }
+    .metric-label { font-size: 12px; color: #999; margin-bottom: 4px; }
+    .metric-value { font-size: 26px; font-weight: 500; }
+    .metric-sub { font-size: 12px; color: #777; margin-top: 2px; }
+
+    /* Table */
+    .table-wrap {
+      background: #fff; border: 1px solid #e0ddd8;
+      border-radius: 12px; overflow: hidden; margin-bottom: 1.5rem;
+    }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    thead th {
+      font-size: 12px; font-weight: 500; color: #999;
+      text-align: left; padding: 10px 16px;
+      border-bottom: 1px solid #e0ddd8; background: #f5f4f0;
+    }
+    col.c-num    { width: 40px; }
+    col.c-prompt { width: 38%; }
+    col.c-sent   { width: 110px; }
+    col.c-conf   { width: 100px; }
+    col.c-phrase { width: auto; }
+    col.c-status { width: 90px; }
+    col.c-dur    { width: 70px; }
+
+    tbody tr { border-bottom: 1px solid #e0ddd8; transition: background 0.1s; }
+    tbody tr:last-child { border-bottom: none; }
+    tbody tr:hover { background: #f9f8f5; }
+    td { padding: 10px 16px; font-size: 14px; vertical-align: middle; }
+
+    .cell-num { color: #bbb; font-size: 13px; }
+    .cell-prompt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* Badges */
+    .badge {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 3px 9px; border-radius: 20px; font-size: 12px; font-weight: 500;
+    }
+    .badge.pending  { background: #f0efea; color: #999; }
+    .badge.running  { background: #deeeff; color: #185fa5; }
+    .badge.done     { background: #e4f3d7; color: #3b6d11; }
+    .badge.error    { background: #fce8e8; color: #a32d2d; }
+    .badge.positive { background: #e4f3d7; color: #3b6d11; }
+    .badge.negative { background: #fce8e8; color: #a32d2d; }
+    .badge.neutral  { background: #fef1d8; color: #854f0b; }
+
+    /* Confidence bar */
+    .conf-wrap { display: flex; flex-direction: column; gap: 3px; }
+    .conf-bar { width: 100%; height: 4px; background: #eee; border-radius: 2px; overflow: hidden; }
+    .conf-fill { height: 100%; border-radius: 2px; transition: width 0.4s ease; }
+    .conf-fill.positive { background: #639922; }
+    .conf-fill.negative { background: #e24b4a; }
+    .conf-fill.neutral  { background: #ba7517; }
+    .conf-pct { font-size: 12px; color: #888; }
+
+    .cell-phrase { font-size: 12px; color: #777; font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .cell-dur    { font-size: 12px; color: #bbb; }
+
+    /* Spinner */
+    .spinner {
+      width: 11px; height: 11px; border: 2px solid #b5d4f4;
+      border-top-color: #185fa5; border-radius: 50%;
+      animation: spin 0.7s linear infinite; display: inline-block;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Add row */
+    .add-row {
+      display: flex; gap: 8px; padding: 10px 14px;
+      border-top: 1px solid #e0ddd8;
+    }
+    .add-row input {
+      flex: 1; padding: 6px 10px; border-radius: 8px;
+      border: 1px solid #ddd; background: #f5f4f0;
+      font-size: 13px; font-family: inherit; color: #1a1a19;
+    }
+    .add-row input:focus { outline: none; border-color: #378add; }
+
+    /* Summary */
+    .summary { display: flex; gap: 20px; flex-wrap: wrap; margin-bottom: 1.5rem; }
+    .sum-item { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+    .sum-dot { width: 8px; height: 8px; border-radius: 50%; }
+
+    /* Log */
+    .log {
+      background: #1e1e2e; border-radius: 10px; padding: 12px 16px;
+      max-height: 140px; overflow-y: auto; margin-bottom: 1.5rem;
+      display: none;
+    }
+    .log-line { font-family: monospace; font-size: 12px; line-height: 1.7; }
+    .log-line.info { color: #89b4fa; }
+    .log-line.ok   { color: #a6e3a1; }
+    .log-line.err  { color: #f38ba8; }
+    .log-line.dim  { color: #6c7086; }
+
+    /* Code section */
+    .code-toggle {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 14px; font-weight: 500; color: #555; cursor: pointer;
+      background: none; border: none; padding: 0; margin-bottom: 12px;
+    }
+    .code-toggle:hover { color: #1a1a19; }
+    .chevron { display: inline-block; transition: transform 0.2s; }
+    .chevron.open { transform: rotate(180deg); }
+
+    .code-block {
+      background: #1e1e2e; border-radius: 12px; padding: 1.5rem;
+      overflow-x: auto; display: none;
+    }
+    pre { font-family: monospace; font-size: 12px; line-height: 1.8; color: #cdd6f4; }
+    .kw  { color: #cba6f7; }
+    .fn  { color: #89b4fa; }
+    .str { color: #a6e3a1; }
+    .cm  { color: #6c7086; font-style: italic; }
+    .nu  { color: #fab387; }
+    .cl  { color: #f9e2af; }
+    .de  { color: #f38ba8; }
+  </style>
+</head>
+<body>
+<div class="app">
+  <h1>Batch sentiment analyzer</h1>
+  <p class="subtitle">Classify reviews in parallel using the Claude API — configurable concurrency, retry, and Pydantic validation.</p>
+
+  <div class="top-bar">
+    <button class="btn primary" id="runBtn" onclick="runBatch()">▶ Run batch</button>
+    <button class="btn" onclick="resetAll()">↺ Reset</button>
+    <div class="concurrency-wrap">
+      Concurrency:
+      <input type="range" id="concRange" min="1" max="10" value="3" step="1"
+             oninput="document.getElementById('concVal').textContent=this.value" />
+      <span id="concVal">3</span>
+    </div>
+    <span class="status-msg" id="statusMsg">Ready — click Run to start.</span>
+  </div>
+
+  <div class="metrics">
+    <div class="metric">
+      <div class="metric-label">Total jobs</div>
+      <div class="metric-value" id="mTotal">10</div>
+      <div class="metric-sub">prompts queued</div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">Completed</div>
+      <div class="metric-value" id="mDone">0</div>
+      <div class="metric-sub">validated</div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">Errors</div>
+      <div class="metric-value" id="mErrors">0</div>
+      <div class="metric-sub">after retries</div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">Total tokens</div>
+      <div class="metric-value" id="mTokens">0</div>
+      <div class="metric-sub">in + out</div>
+    </div>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <colgroup>
+        <col class="c-num" /><col class="c-prompt" /><col class="c-sent" />
+        <col class="c-conf" /><col class="c-phrase" /><col class="c-status" /><col class="c-dur" />
+      </colgroup>
+      <thead>
+        <tr>
+          <th>#</th><th>Prompt</th><th>Sentiment</th>
+          <th>Confidence</th><th>Key phrase</th><th>Status</th><th>ms</th>
+        </tr>
+      </thead>
+      <tbody id="tableBody"></tbody>
+    </table>
+    <div class="add-row">
+      <input id="newPrompt" type="text" placeholder="Add a review to analyze…"
+             onkeydown="if(event.key==='Enter')addRow()" />
+      <button class="btn" style="padding:6px 12px;font-size:13px" onclick="addRow()">+ Add</button>
+    </div>
+  </div>
+
+  <div id="summaryBar" class="summary" style="display:none">
+    <div class="sum-item"><span class="sum-dot" style="background:#639922"></span><span id="sumPos">0 positive</span></div>
+    <div class="sum-item"><span class="sum-dot" style="background:#e24b4a"></span><span id="sumNeg">0 negative</span></div>
+    <div class="sum-item"><span class="sum-dot" style="background:#ba7517"></span><span id="sumNeu">0 neutral</span></div>
+  </div>
+
+  <div class="log" id="logBox"></div>
+
+  <button class="code-toggle" onclick="toggleCode()">
+    &lt;/&gt; <span id="codeLabel">Show pipeline code</span>
+    <span class="chevron" id="chev">▾</span>
+  </button>
+  <div class="code-block" id="codeBlock">
+    <pre id="codePre"></pre>
+  </div>
+</div>
+
+<script>
+const DEFAULTS = [
+  "The new API is incredibly fast and easy to use.",
+  "Delivery was late and packaging was damaged.",
+  "It works as described, nothing special.",
+  "Absolutely love the new feature — game changer!",
+  "The documentation is confusing and incomplete.",
+  "Decent product for the price point.",
+  "Support team resolved my issue in minutes.",
+  "App crashes every time I open it on mobile.",
+  "Exactly what I needed, highly recommend.",
+  "Performance has degraded significantly this month."
+];
+
+let jobs = [];
+
+function init() {
+  jobs = DEFAULTS.map((text, i) => ({ id: i+1, text, status: 'pending', result: null, error: null, duration_ms: null }));
+  renderTable();
+  updateMetrics();
+}
+
+function renderTable() {
+  const tbody = document.getElementById('tableBody');
+  tbody.innerHTML = '';
+  jobs.forEach(j => {
+    const tr = document.createElement('tr');
+    tr.id = 'row-' + j.id;
+    tr.innerHTML = rowHTML(j);
+    tbody.appendChild(tr);
+  });
+}
+
+function rowHTML(j) {
+  const sentCell = j.result
+    ? `<span class="badge ${j.result.sentiment}">${j.result.sentiment}</span>`
+    : `<span style="color:#ccc;font-size:13px">—</span>`;
+
+  const confCell = j.result ? `
+    <div class="conf-wrap">
+      <div class="conf-bar"><div class="conf-fill ${j.result.sentiment}" style="width:${Math.round(j.result.confidence*100)}%"></div></div>
+      <span class="conf-pct">${Math.round(j.result.confidence*100)}%</span>
+    </div>` : `<span style="color:#ccc;font-size:13px">—</span>`;
+
+  const phraseCell = j.result
+    ? `<span class="cell-phrase" title="${j.result.key_phrase}">${j.result.key_phrase}</span>`
+    : `<span style="color:#ccc;font-size:13px">—</span>`;
+
+  let statusCell;
+  if (j.status === 'pending') statusCell = `<span class="badge pending">pending</span>`;
+  else if (j.status === 'running') statusCell = `<span class="badge running"><span class="spinner"></span> running</span>`;
+  else if (j.status === 'done') statusCell = `<span class="badge done">✓ done</span>`;
+  else statusCell = `<span class="badge error" title="${j.error||''}">error</span>`;
+
+  const durCell = j.duration_ms != null
+    ? `<span class="cell-dur">${j.duration_ms}</span>`
+    : `<span style="color:#ccc;font-size:13px">—</span>`;
+
+  return `
+    <td class="cell-num">${j.id}</td>
+    <td class="cell-prompt" title="${j.text}">${j.text}</td>
+    <td>${sentCell}</td>
+    <td>${confCell}</td>
+    <td>${phraseCell}</td>
+    <td>${statusCell}</td>
+    <td>${durCell}</td>`;
+}
+
+function updateRow(j) {
+  const tr = document.getElementById('row-' + j.id);
+  if (tr) tr.innerHTML = rowHTML(j);
+}
+
+function updateMetrics() {
+  document.getElementById('mTotal').textContent = jobs.length;
+  document.getElementById('mDone').textContent = jobs.filter(j => j.status === 'done').length;
+  document.getElementById('mErrors').textContent = jobs.filter(j => j.status === 'error').length;
+}
+
+function log(msg, type = 'info') {
+  const box = document.getElementById('logBox');
+  box.style.display = 'block';
+  const div = document.createElement('div');
+  div.className = 'log-line ' + type;
+  div.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+  box.appendChild(div);
+  box.scrollTop = box.scrollHeight;
+}
+
+async function runBatch() {
+  const btn = document.getElementById('runBtn');
+  btn.disabled = true;
+  const concurrency = parseInt(document.getElementById('concRange').value);
+  const prompts = jobs.map(j => j.text);
+
+  // Mark all as running immediately for UX feedback
+  jobs.forEach(j => { j.status = 'running'; updateRow(j); });
+  document.getElementById('statusMsg').textContent = `Sending ${prompts.length} jobs (concurrency ${concurrency})…`;
+  log(`Batch started — ${prompts.length} jobs, concurrency ${concurrency}`, 'info');
+
+  try {
+    const res = await fetch('/api/batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompts, concurrency })
+    });
+    if (!res.ok) throw new Error(`Server error ${res.status}`);
+    const data = await res.json();
+
+    // Map results back to jobs
+    data.results.forEach(r => {
+      const job = jobs.find(j => j.id === r.id);
+      if (!job) return;
+      job.status = r.status;
+      job.result = r.result;
+      job.error = r.error;
+      job.duration_ms = r.duration_ms;
+      updateRow(job);
+      if (r.status === 'done') log(`#${r.id} done — ${r.result.sentiment} (${Math.round(r.result.confidence*100)}%) in ${r.duration_ms}ms`, 'ok');
+      else log(`#${r.id} error — ${r.error}`, 'err');
+    });
+
+    updateMetrics();
+    document.getElementById('mTokens').textContent = data.total_tokens.toLocaleString();
+    document.getElementById('statusMsg').textContent = `Done — ${data.completed} completed, ${data.errors} errors, ${data.total_tokens} tokens used.`;
+    log(`Batch complete — ${data.completed}/${data.total} succeeded`, 'ok');
+
+    // Summary bar
+    const pos = data.results.filter(r => r.result?.sentiment === 'positive').length;
+    const neg = data.results.filter(r => r.result?.sentiment === 'negative').length;
+    const neu = data.results.filter(r => r.result?.sentiment === 'neutral').length;
+    document.getElementById('sumPos').textContent = `${pos} positive`;
+    document.getElementById('sumNeg').textContent = `${neg} negative`;
+    document.getElementById('sumNeu').textContent = `${neu} neutral`;
+    document.getElementById('summaryBar').style.display = 'flex';
+
+  } catch (e) {
+    log(`Fatal error: ${e.message}`, 'err');
+    document.getElementById('statusMsg').textContent = 'Request failed — check the log.';
+    jobs.forEach(j => { if (j.status === 'running') { j.status = 'error'; updateRow(j); } });
+    updateMetrics();
+  }
+
+  btn.disabled = false;
+}
+
+function resetAll() {
+  jobs = jobs.map(j => ({ ...j, status: 'pending', result: null, error: null, duration_ms: null }));
+  renderTable();
+  updateMetrics();
+  document.getElementById('mTokens').textContent = '0';
+  document.getElementById('statusMsg').textContent = 'Ready — click Run to start.';
+  document.getElementById('logBox').style.display = 'none';
+  document.getElementById('logBox').innerHTML = '';
+  document.getElementById('summaryBar').style.display = 'none';
+}
+
+function addRow() {
+  const inp = document.getElementById('newPrompt');
+  const text = inp.value.trim();
+  if (!text) return;
+  jobs.push({ id: jobs.length + 1, text, status: 'pending', result: null, error: null, duration_ms: null });
+  inp.value = '';
+  renderTable();
+  updateMetrics();
+}
+
+let codeOpen = false;
+function toggleCode() {
+  codeOpen = !codeOpen;
+  document.getElementById('codeBlock').style.display = codeOpen ? 'block' : 'none';
+  document.getElementById('codeLabel').textContent = codeOpen ? 'Hide pipeline code' : 'Show pipeline code';
+  document.getElementById('chev').classList.toggle('open', codeOpen);
+  if (codeOpen && !document.getElementById('codePre').innerHTML) renderCode();
+}
+
+function renderCode() {
+  document.getElementById('codePre').innerHTML = `<span class="cm"># app/main.py — the core async pipeline</span>
+
+<span class="kw">@retry</span>(stop=<span class="fn">stop_after_attempt</span>(<span class="nu">3</span>), wait=<span class="fn">wait_exponential</span>(min=<span class="nu">1</span>, max=<span class="nu">8</span>), reraise=<span class="kw">True</span>)
+<span class="kw">async def</span> <span class="fn">call_claude</span>(client, text) -> <span class="fn">tuple</span>[<span class="cl">SentimentResult</span>, <span class="cl">int</span>]:
+    response = <span class="kw">await</span> client.post(ANTHROPIC_URL, headers={...}, json={
+        <span class="str">"model"</span>: ANTHROPIC_MODEL,
+        <span class="str">"system"</span>: SYSTEM_PROMPT,          <span class="cm"># forces JSON-only output</span>
+        <span class="str">"messages"</span>: [{<span class="str">"role"</span>: <span class="str">"user"</span>, <span class="str">"content"</span>: text}],
+    })
+    data = response.json()
+    parsed = json.loads(data[<span class="str">"content"</span>][<span class="nu">0</span>][<span class="str">"text"</span>])
+    <span class="kw">return</span> <span class="cl">SentimentResult</span>(**parsed), data[<span class="str">"usage"</span>][<span class="str">"total_tokens"</span>]
+
+
+<span class="kw">async def</span> <span class="fn">process_one</span>(job_id, text, client, sem):
+    <span class="kw">async with</span> sem:               <span class="cm"># Semaphore limits concurrency</span>
+        <span class="kw">try</span>:
+            result, tokens = <span class="kw">await</span> <span class="fn">call_claude</span>(client, text)
+            <span class="kw">return</span> <span class="cl">JobResult</span>(status=<span class="str">"done"</span>, result=result, ...)
+        <span class="kw">except</span> <span class="cl">Exception</span> <span class="kw">as</span> e:
+            <span class="kw">return</span> <span class="cl">JobResult</span>(status=<span class="str">"error"</span>, error=<span class="fn">str</span>(e), ...)
+
+
+<span class="kw">async def</span> <span class="fn">run_batch</span>(prompts, concurrency):
+    sem = asyncio.<span class="cl">Semaphore</span>(concurrency)
+    <span class="kw">async with</span> httpx.<span class="cl">AsyncClient</span>() <span class="kw">as</span> client:
+        tasks = [<span class="fn">process_one</span>(i+<span class="nu">1</span>, t, client, sem) <span class="kw">for</span> i, t <span class="kw">in</span> <span class="fn">enumerate</span>(prompts)]
+        results = <span class="kw">await</span> asyncio.<span class="fn">gather</span>(*tasks)
+    <span class="kw">return</span> <span class="cl">BatchResponse</span>(results=results, ...)
+
+
+<span class="de">@app.post</span>(<span class="str">"/api/batch"</span>)
+<span class="kw">async def</span> <span class="fn">batch_endpoint</span>(req: <span class="cl">JobRequest</span>):
+    <span class="kw">return await</span> <span class="fn">run_batch</span>(req.prompts, req.concurrency)`;
+}
+
+init();
+</script>
+</body>
+</html>
